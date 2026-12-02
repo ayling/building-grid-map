@@ -1,0 +1,931 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>楼栋住户一张图</title>
+<link rel="stylesheet" href="leaflet.css" />
+<link rel="stylesheet" href="maplibre-gl.css" />
+<script defer src="leaflet.js"></script>
+<script defer src="maplibre-gl.js"></script>
+<style>
+  :root {
+    --ink: #1c1917;
+    --muted: #57534e;
+    --faint: #a8a29e;
+    --paper: #f4f1ea;
+    --panel: #fffcf7;
+    --line: #e3ddd2;
+    --teal: #0f5e56;
+    --teal-soft: #e5f2f0;
+    --red: #9f1239;
+    --red-soft: #fde8ec;
+    --amber: #92400e;
+    --amber-soft: #fef3c7;
+    --green: #3f6212;
+    --green-soft: #e8f0d8;
+    --map: #dfe8df;
+    --shadow: 0 1px 0 rgba(28, 25, 23, 0.04);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    font-family: "PingFang SC", "Noto Sans SC", "Source Han Sans SC", ui-sans-serif, sans-serif;
+    color: var(--ink);
+    background: var(--paper);
+    letter-spacing: 0.01em;
+  }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  .app { height: 100%; display: flex; flex-direction: column; min-width: 1080px; }
+  header {
+    display: flex; align-items: center; gap: 20px;
+    padding: 12px 18px; background: var(--panel);
+    border-bottom: 1px solid var(--line);
+  }
+  .brand { min-width: 220px; }
+  .brand h1 { margin: 0; font-size: 16px; font-weight: 650; }
+  .brand p { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+  .filters { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; flex: 1; }
+  .filters label { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--muted); }
+  .filters select, .check {
+    height: 30px; border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 0 8px;
+  }
+  .check { display: flex; flex-direction: row; align-items: center; gap: 6px; padding: 0 10px; font-size: 12px; color: var(--ink); }
+  .ghost, .solid {
+    height: 30px; border-radius: 6px; padding: 0 12px; border: 1px solid var(--line); background: #fff;
+  }
+  .solid { background: var(--teal); color: #fff; border-color: var(--teal); }
+  .solid:disabled, .ghost:disabled { opacity: 0.45; cursor: not-allowed; }
+  .stats { display: flex; gap: 8px; }
+  .stat {
+    border: 1px solid var(--line); background: #fff; border-radius: 8px;
+    padding: 6px 10px; min-width: 92px; text-align: left;
+  }
+  .stat b { display: block; font-size: 16px; line-height: 1.1; }
+  .stat span { font-size: 11px; color: var(--muted); }
+  .stat.active { border-color: var(--teal); background: var(--teal-soft); }
+  main { flex: 1; display: grid; grid-template-columns: 1fr 400px; min-height: 0; }
+  .map-wrap { position: relative; min-width: 0; background: var(--map); }
+  .map-svg { width: 100%; height: 100%; display: block; }
+  #mapLeaf { position: absolute; inset: 0; }
+  #mapGL { position: absolute; inset: 0; }
+  .leaflet-container { background: #e6e1d8; font-family: inherit; }
+  .leaflet-container .leaflet-control-attribution { font-size: 10px; }
+  .map-toggle {
+    position: absolute; top: 12px; right: 12px; z-index: 700;
+    border: 1px solid var(--line); background: #fff; border-radius: 999px;
+    padding: 5px 12px; font-size: 12px;
+  }
+  .bldg-label { background: none; border: none; box-shadow: none; margin: 0; padding: 0; }
+  .bldg-label::before { display: none; }
+  .bldg-label .label-inner {
+    background: rgba(255, 252, 247, 0.94); border: 1px solid var(--line); border-radius: 999px;
+    padding: 2px 8px; font-size: 11px; white-space: nowrap; color: var(--ink); display: inline-block;
+  }
+  .bldg-label .tone-dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; margin-right: 4px; vertical-align: 1px; }
+  .evpin-wrap { background: none; border: none; }
+  .pin {
+    width: 22px; height: 22px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 11px; color: #fff; border: 2px solid #fff;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, .35);
+  }
+  .pin.pending { background: var(--red); }
+  .pin.processing { background: #d97706; }
+  .pin.closed { background: var(--green); }
+  .pin.urgent { box-shadow: 0 0 0 3px rgba(159, 18, 57, .45), 0 1px 3px rgba(0, 0, 0, .35); }
+  .legend {
+    position: absolute; left: 14px; bottom: 14px;
+    display: flex; gap: 10px; background: rgba(255,252,247,.92);
+    border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px;
+    font-size: 12px; color: var(--muted);
+  }
+  .dot { width: 8px; height: 8px; border-radius: 2px; display: inline-block; margin-right: 4px; vertical-align: middle; }
+  .dot.pending { background: var(--red); }
+  .dot.processing { background: var(--amber); }
+  .dot.closed { background: var(--green); }
+  .dot.clear { background: #a8a29e; }
+  aside {
+    background: var(--panel); border-left: 1px solid var(--line);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  .side-scroll { overflow: auto; padding: 16px 16px 28px; }
+  .empty { color: var(--muted); font-size: 14px; line-height: 1.6; padding: 28px 8px; }
+  .kicker { font-size: 11px; color: var(--teal); letter-spacing: 0.08em; }
+  h2 { margin: 4px 0 8px; font-size: 20px; font-weight: 650; }
+  .meta { display: grid; grid-template-columns: 72px 1fr; gap: 4px 8px; font-size: 13px; margin: 0 0 14px; }
+  .meta dt { color: var(--muted); }
+  .meta dd { margin: 0; }
+  .sec { margin-top: 16px; }
+  .sec h3 { margin: 0 0 8px; font-size: 13px; font-weight: 650; }
+  .people { display: flex; flex-wrap: wrap; gap: 6px; }
+  .person {
+    border: 1px solid var(--line); background: #fff; border-radius: 999px;
+    padding: 4px 10px; font-size: 12px;
+  }
+  .person.on { border-color: var(--teal); background: var(--teal-soft); }
+  .person small { color: var(--muted); margin-left: 4px; }
+  .event {
+    border: 1px solid var(--line); border-radius: 10px; background: #fff;
+    padding: 10px; margin-bottom: 8px;
+  }
+  .event.on { border-color: var(--teal); }
+  .event-top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+  .tag {
+    font-size: 11px; border-radius: 999px; padding: 1px 7px; white-space: nowrap;
+  }
+  .tag.pending { background: var(--red-soft); color: var(--red); }
+  .tag.processing { background: var(--amber-soft); color: var(--amber); }
+  .tag.closed { background: var(--green-soft); color: var(--green); }
+  .who { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .desc { margin: 6px 0 0; font-size: 13px; line-height: 1.5; }
+  .overdue { color: var(--red); font-size: 11px; margin-left: 6px; }
+  .timeline { margin: 8px 0 0; padding: 0; list-style: none; }
+  .timeline li { font-size: 12px; color: var(--muted); padding: 4px 0 4px 10px; border-left: 2px solid var(--line); }
+  .timeline b { color: var(--ink); font-weight: 600; }
+  .act { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+  .note {
+    width: 100%; min-height: 64px; resize: vertical; border: 1px solid var(--line);
+    border-radius: 8px; padding: 8px; background: #fff; margin-top: 8px;
+  }
+  .form-row { display: flex; gap: 6px; margin-top: 8px; }
+  .form-row select, .form-row input { flex: 1; height: 32px; border: 1px solid var(--line); border-radius: 6px; padding: 0 8px; background: #fff; }
+  .hint { font-size: 12px; color: var(--red); min-height: 16px; margin: 4px 0 0; }
+  .foot { font-size: 11px; color: var(--faint); margin-top: 18px; }
+  .bldg { cursor: pointer; }
+  .bldg text { font-family: inherit; pointer-events: none; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="brand">
+      <h1>楼栋住户一张图</h1>
+      <p>左侧是楼的高低，点一栋就能办结</p>
+    </div>
+    <div class="filters">
+      <label>网格
+        <select id="f-grid">
+          <option value="all">全部</option>
+          <option value="g1">第一网格</option>
+          <option value="g2">第二网格</option>
+        </select>
+      </label>
+      <label>事件
+        <select id="f-type">
+          <option value="all">全部类型</option>
+        </select>
+      </label>
+      <label>状态
+        <select id="f-status">
+          <option value="open">未关闭</option>
+          <option value="pending">待处理</option>
+          <option value="processing">处理中</option>
+          <option value="closed">已办结</option>
+          <option value="all">全部</option>
+        </select>
+      </label>
+      <label class="check"><input type="checkbox" id="f-overdue" /> 仅超时</label>
+    </div>
+    <div class="stats" id="stats"></div>
+    <button class="ghost" id="reset" type="button">恢复示例</button>
+  </header>
+  <main>
+    <div class="map-wrap">
+      <div id="mapLeaf" aria-label="街道底图"></div>
+      <div id="mapGL" aria-label="3D 地图" style="display:none"></div>
+      <svg id="mapSvg" class="map-svg" viewBox="0 0 960 620" role="img" aria-label="小区楼栋轴测示意" style="display:none"></svg>
+      <button class="map-toggle" id="view-toggle" type="button">切换为立体楼</button>
+      <div class="legend">
+        <span><i class="dot pending"></i>待处理</span>
+        <span><i class="dot processing"></i>处理中</span>
+        <span><i class="dot closed"></i>已办结</span>
+        <span><i class="dot clear"></i>无事件</span>
+        <span>圆点＝一件事项，点它展开</span>
+      </div>
+    </div>
+    <aside>
+      <div class="side-scroll" id="side"></div>
+    </aside>
+  </main>
+</div>
+<script>
+const NOW = new Date("2026-11-30T15:00:00+08:00");
+const KEY = "building-grid-demo-v1";
+const HOUR = 3600 * 1000;
+
+const SEED = {
+  buildings: [
+    { id: "b1", name: "1号楼", grid: "g1", gridName: "第一网格", address: "翠苑路18号", keeper: "周岚", phone: "13800001101", bx: 40, by: 75, ix: 0.22, iy: 1.45, floors: 8 },
+    { id: "b2", name: "2号楼", grid: "g1", gridName: "第一网格", address: "翠苑路20号", keeper: "周岚", phone: "13800001101", bx: 135, by: 62, ix: 1.78, iy: 1.22, floors: 6 },
+    { id: "b3", name: "3号楼", grid: "g1", gridName: "第一网格", address: "翠苑路22号", keeper: "周岚", phone: "13800001101", bx: 46, by: 160, ix: 0.28, iy: 0.22, floors: 11 },
+    { id: "b5", name: "5号楼", grid: "g2", gridName: "第二网格", address: "翠苑路26号", keeper: "陈澍", phone: "13800002206", bx: 264, by: 60, ix: 4.15, iy: 0.18, floors: 7 },
+    { id: "b6", name: "6号楼", grid: "g2", gridName: "第二网格", address: "翠苑路28号", keeper: "陈澍", phone: "13800002206", bx: 364, by: 84, ix: 5.62, iy: 0.5, floors: 8 },
+    { id: "b8", name: "8号楼", grid: "g2", gridName: "第二网格", address: "翠苑路32号", keeper: "陈澍", phone: "13800002206", bx: 282, by: 165, ix: 4.32, iy: 1.55, floors: 9 }
+  ],
+  households: [
+    { id: "h1", buildingId: "b1", room: "101", name: "李建国", phone: "13911110001", tag: "独居老人" },
+    { id: "h2", buildingId: "b1", room: "502", name: "王芳", phone: "13911110002", tag: "业主" },
+    { id: "h3", buildingId: "b1", room: "803", name: "赵磊", phone: "13911110003", tag: "出租" },
+    { id: "h4", buildingId: "b2", room: "201", name: "孙梅", phone: "13911110004", tag: "业主" },
+    { id: "h5", buildingId: "b2", room: "602", name: "钱进", phone: "13911110005", tag: "租户" },
+    { id: "h6", buildingId: "b3", room: "102", name: "吴敏", phone: "13911110006", tag: "独居老人" },
+    { id: "h7", buildingId: "b3", room: "1101", name: "郑凯", phone: "13911110007", tag: "业主" },
+    { id: "h8", buildingId: "b5", room: "301", name: "冯丽", phone: "13911110008", tag: "业主" },
+    { id: "h9", buildingId: "b5", room: "702", name: "陈冬", phone: "13911110009", tag: "租户" },
+    { id: "h10", buildingId: "b6", room: "401", name: "褚燕", phone: "13911110010", tag: "业主" },
+    { id: "h11", buildingId: "b8", room: "202", name: "卫东", phone: "13911110011", tag: "业主" },
+    { id: "h12", buildingId: "b8", room: "901", name: "蒋雪", phone: "13911110012", tag: "出租" }
+  ],
+  events: [
+    { id: "e1", buildingId: "b1", householdId: null, type: "楼道堆物", level: "一般", status: "pending", text: "2单元3楼至4楼纸箱占用一半楼道。", source: "网格巡查", createdAt: "2026-11-28T09:20:00+08:00" },
+    { id: "e2", buildingId: "b1", householdId: "h1", type: "漏水", level: "紧急", status: "processing", text: "101卫生间顶板渗水，已联系楼上。", source: "住户来电", createdAt: "2026-11-30T08:10:00+08:00" },
+    { id: "e3", buildingId: "b2", householdId: "h5", type: "噪音", level: "一般", status: "pending", text: "602夜间装修，邻居反映到23点以后。", source: "住户来电", createdAt: "2026-11-29T22:40:00+08:00" },
+    { id: "e4", buildingId: "b3", householdId: null, type: "电梯故障", level: "紧急", status: "processing", text: "2号梯停在6楼，维保已到场。", source: "物联告警", createdAt: "2026-11-30T11:05:00+08:00" },
+    { id: "e5", buildingId: "b5", householdId: "h8", type: "消防通道占用", level: "紧急", status: "pending", text: "301门口电动车充电，挡住疏散门。", source: "网格巡查", createdAt: "2026-11-27T16:00:00+08:00" },
+    { id: "e6", buildingId: "b6", householdId: null, type: "楼道堆物", level: "一般", status: "closed", text: "1楼大堂纸箱已清运。", source: "网格巡查", createdAt: "2026-11-26T10:00:00+08:00" },
+    { id: "e7", buildingId: "b8", householdId: "h12", type: "漏水", level: "一般", status: "closed", text: "901阳台地漏返水，管道已疏通。", source: "住户来电", createdAt: "2026-11-25T14:12:00+08:00" }
+  ],
+  feedbacks: [
+    { id: "f1", eventId: "e2", actor: "周岚", action: "签收", note: "已上门看过，渗水还在。", at: "2026-11-30T09:00:00+08:00" },
+    { id: "f2", eventId: "e4", actor: "陈澍", action: "签收", note: "转维保，人在路上。", at: "2026-11-30T11:20:00+08:00" },
+    { id: "f3", eventId: "e6", actor: "陈澍", action: "办结", note: "纸箱清走，拍过照。", at: "2026-11-26T15:30:00+08:00" },
+    { id: "f4", eventId: "e7", actor: "陈澍", action: "办结", note: "疏通后观察一小时无返水。", at: "2026-11-25T17:40:00+08:00" }
+  ]
+};
+
+let db = load();
+let ui = { buildingId: null, householdId: null, eventId: null, error: "" };
+
+function load() {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) {
+      const d = JSON.parse(raw);
+      if (d.buildings && d.buildings.length && typeof d.buildings[0].bx === "number" && typeof d.buildings[0].ix === "number") return d;
+    }
+  } catch (e) {}
+  return structuredClone(SEED);
+}
+function save() { localStorage.setItem(KEY, JSON.stringify(db)); }
+function filters() {
+  return {
+    grid: document.getElementById("f-grid").value,
+    type: document.getElementById("f-type").value,
+    status: document.getElementById("f-status").value,
+    overdue: document.getElementById("f-overdue").checked
+  };
+}
+function ageHours(iso) { return (NOW - new Date(iso)) / HOUR; }
+function isOverdue(ev) { return ev.status !== "closed" && ageHours(ev.createdAt) > 48; }
+function matchEvent(ev, f) {
+  if (f.type !== "all" && ev.type !== f.type) return false;
+  if (f.overdue && !isOverdue(ev)) return false;
+  if (f.status === "open") return ev.status !== "closed";
+  if (f.status === "all") return true;
+  return ev.status === f.status;
+}
+function buildingEvents(id, f) {
+  return db.events.filter(ev => ev.buildingId === id && matchEvent(ev, f));
+}
+function unclosed(list) { return list.filter(ev => ev.status !== "closed"); }
+function toneOf(list) {
+  if (!list.length) return "clear";
+  if (list.some(ev => ev.status === "pending")) return "pending";
+  if (list.some(ev => ev.status === "processing")) return "processing";
+  return "closed";
+}
+function visibleBuildings(f) {
+  return db.buildings.filter(b => f.grid === "all" || b.grid === f.grid);
+}
+function household(id) { return db.households.find(h => h.id === id); }
+function building(id) { return db.buildings.find(b => b.id === id); }
+function fmt(iso) {
+  const d = new Date(iso);
+  const p = n => String(n).padStart(2, "0");
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+function statusLabel(s) { return { pending: "待处理", processing: "处理中", closed: "已办结" }[s]; }
+
+function fillTypes() {
+  const sel = document.getElementById("f-type");
+  const current = sel.value || "all";
+  const types = [...new Set(db.events.map(e => e.type))];
+  sel.innerHTML = `<option value="all">全部类型</option>` + types.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join("");
+  sel.value = [...sel.options].some(o => o.value === current) ? current : "all";
+}
+
+function renderStats(f) {
+  const boxes = [
+    { id: "all", name: "全部", n: unclosed(db.events.filter(ev => matchEvent(ev, { ...f, grid: "all", status: "open" }) && (f.grid === "all" || building(ev.buildingId).grid === f.grid))).length },
+    { id: "g1", name: "第一网格", n: countGrid("g1", f) },
+    { id: "g2", name: "第二网格", n: countGrid("g2", f) }
+  ];
+  document.getElementById("stats").innerHTML = boxes.map(b => `
+    <button class="stat ${f.grid === b.id ? "active" : ""}" data-grid="${b.id}" type="button">
+      <b>${b.n}</b><span>${b.name}未关闭</span>
+    </button>`).join("");
+  document.querySelectorAll(".stat").forEach(btn => {
+    btn.onclick = () => {
+      document.getElementById("f-grid").value = btn.dataset.grid;
+      render();
+    };
+  });
+}
+function countGrid(grid, f) {
+  return db.events.filter(ev => building(ev.buildingId).grid === grid && matchEvent(ev, { ...f, status: "open" })).length;
+}
+
+const FACE = {
+  pending: ["#fde8ec", "#f7d3da", "#f3bcc6"],
+  processing: ["#fef3c7", "#f6e3a4", "#efd58a"],
+  closed: ["#e8f0d8", "#d5e4bc", "#c4d6a4"],
+  clear: ["#f7f6f3", "#e7e5e4", "#d6d3d1"]
+};
+const EDGE = { pending: "#9f1239", processing: "#92400e", closed: "#3f6212", clear: "#a8a29e" };
+const GEO = { lat0: 30.274, lng0: 120.118, mLat: 111320, mLng: 96300 };
+const GRIDS = [
+  { grid: "g1", name: "第一网格 · 管家 周岚", x0: 20, y0: 40, x1: 224, y1: 260 },
+  { grid: "g2", name: "第二网格 · 管家 陈澍", x0: 248, y0: 40, x1: 444, y1: 260 }
+];
+function toLL(x, y) { return [GEO.lat0 + y / GEO.mLat, GEO.lng0 + x / GEO.mLng]; }
+function offsetLL([lat, lng], dx, dy) { return [lat + dy / GEO.mLat, lng + dx / GEO.mLng]; }
+function rectLL(x, y, w, d) {
+  return [toLL(x, y + d), toLL(x + w, y + d), toLL(x + w, y), toLL(x, y)];
+}
+function centerLL(x, y, w, d) { return toLL(x + w / 2, y + d / 2); }
+
+  let mode = "map";
+  if (typeof localStorage !== "undefined") {
+    try { mode = localStorage.getItem("building-grid-view") || "map"; } catch (e) {}
+  }
+  if (typeof location !== "undefined") {
+    const hv = (location.hash.match(/view=(map|3d|iso)/) || [])[1];
+    if (hv) mode = hv;
+  }
+  viewMode = ["map", "3d", "iso"].includes(mode) ? mode : "map";
+let lMap = null;
+let lBuild = null;
+let lShade = null;
+let lPins = null;
+let lInit = false;
+
+function ensureLeaflet() {
+  if (lInit) return;
+  lInit = true;
+  const el = document.getElementById("mapLeaf");
+  lMap = L.map(el, { zoomControl: false });
+  L.control.zoom({ position: "bottomright" }).addTo(lMap);
+  lMap.createPane("shade");
+  lMap.createPane("roof");
+  lMap.createPane("pins");
+  lMap.getPane("shade").style.zIndex = 380;
+  lMap.getPane("roof").style.zIndex = 390;
+  lMap.getPane("pins").style.zIndex = 400;
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap" }).addTo(lMap);
+  GRIDS.forEach(g => {
+    L.polygon([toLL(g.x0, g.y0), toLL(g.x1, g.y0), toLL(g.x1, g.y1), toLL(g.x0, g.y1)], {
+      color: "#0f5e56", weight: 1, dashArray: "6 6", fillColor: "#0f5e56", fillOpacity: 0.04
+    }).addTo(lMap).bindTooltip(g.name, { direction: "top", permanent: true, opacity: 0.85 });
+  });
+  lMap.setView(toLL(232, 150), 18);
+}
+
+const NEXT_MODE = { map: "3d", "3d": "iso", iso: "map" };
+const NEXT_LABEL = { map: "3D 地图", "3d": "立体楼", iso: "街道地图" };
+
+function renderMap(f) {
+  if (viewMode === "map" && typeof L === "undefined") viewMode = "3d";
+  if (viewMode === "3d" && typeof maplibregl === "undefined") viewMode = "iso";
+  const toggle = document.getElementById("view-toggle");
+  toggle.textContent = "切换为" + NEXT_LABEL[viewMode];
+  document.getElementById("mapLeaf").style.display = viewMode === "map" ? "block" : "none";
+  document.getElementById("mapGL").style.display = viewMode === "3d" ? "block" : "none";
+  document.getElementById("mapSvg").style.display = viewMode === "iso" ? "block" : "none";
+  if (viewMode === "map") renderLeaflet(f);
+  else if (viewMode === "3d") render3d(f);
+  else renderSvgMap(f);
+}
+
+function renderLeaflet(f) {
+  ensureLeaflet();
+  lMap.invalidateSize();
+  if (lBuild) { lBuild.remove(); lShade.remove(); lPins.remove(); }
+  lShade = L.layerGroup();
+  lBuild = L.layerGroup();
+  lPins = L.layerGroup();
+  const shown = new Set(visibleBuildings(f).map(b => b.id));
+  db.buildings.forEach(b => {
+    if (!shown.has(b.id)) return;
+    const list = buildingEvents(b.id, f);
+    const dim = !list.length && f.status !== "all";
+    const tone = list.length ? toneOf(list) : "clear";
+    const badge = unclosed(db.events.filter(ev => ev.buildingId === b.id && matchEvent(ev, { ...f, status: "open" }))).length;
+    const selected = ui.buildingId === b.id;
+    const pts = rectLL(b.bx, b.by, 40, 30);
+    L.polygon(pts.map(pt => offsetLL(pt, -3, 3)), { pane: "shade", stroke: false, fillColor: "#1c1917", fillOpacity: dim ? 0.06 : 0.16 }).addTo(lShade);
+    L.polygon(pts, {
+      pane: "roof",
+      color: selected ? "#0f5e56" : EDGE[tone],
+      weight: selected ? 3 : 1.5,
+      fillColor: FACE[tone][0],
+      fillOpacity: dim ? 0.35 : 0.9,
+      opacity: dim ? 0.4 : 1
+    }).addTo(lBuild).on("click", () => selectBuilding(b.id));
+    L.marker(centerLL(b.bx, b.by, 40, 30), {
+      interactive: false,
+      icon: L.divIcon({
+        className: "bldg-label",
+        iconSize: null,
+        html: `<span class="label-inner" style="${dim ? "opacity:.45" : ""}"><i class="tone-dot" style="background:${EDGE[tone]}"></i>${b.name} · ${b.floors}层${badge ? " · " + badge + "件未关闭" : ""}</span>`
+      })
+    }).addTo(lBuild);
+  });
+  const pinned = db.events.filter(ev => shown.has(ev.buildingId) && matchEvent(ev, f));
+  const byBuilding = {};
+  pinned.forEach(ev => { (byBuilding[ev.buildingId] = byBuilding[ev.buildingId] || []).push(ev); });
+  Object.entries(byBuilding).forEach(([bid, evs]) => {
+    const b = building(bid);
+    evs.forEach((ev, i) => {
+      const angle = (i - (evs.length - 1) / 2) * 0.6;
+      const dx = 12 * Math.cos(angle), dy = 10 * Math.sin(angle);
+      const pt = offsetLL(centerLL(b.bx, b.by, 40, 30), dx, dy);
+      const h = household(ev.householdId);
+      L.marker(pt, {
+        pane: "pins",
+        icon: L.divIcon({
+          className: "evpin-wrap",
+          iconSize: [22, 22],
+          html: `<span class="pin ${ev.status}${ev.level === "紧急" ? " urgent" : ""}">${pinChar(ev.type)}</span>`
+        })
+      }).addTo(lPins)
+        .on("click", () => selectEvent(ev.id))
+        .bindTooltip(`${esc(ev.type)} · ${statusLabel(ev.status)} · ${h ? h.room : "公共"}<br>${esc(ev.text)}`);
+    });
+  });
+  lShade.addTo(lMap);
+  lBuild.addTo(lMap);
+  lPins.addTo(lMap);
+}
+
+function pinChar(type) {
+  return { "楼道堆物": "堆", "漏水": "漏", "噪音": "噪", "电梯故障": "梯", "消防通道占用": "消" }[type] || "事";
+}
+
+let mMap = null;
+let mInit = false;
+let mReady = false;
+let mFailed = false;
+let mMarkers = [];
+
+function gridGeoJSON() {
+  return {
+    type: "FeatureCollection",
+    features: GRIDS.map(g => {
+      const ring = [[g.x0, g.y0], [g.x1, g.y0], [g.x1, g.y1], [g.x0, g.y1], [g.x0, g.y0]]
+        .map(([x, y]) => { const [lat, lng] = toLL(x, y); return [lng, lat]; });
+      return { type: "Feature", properties: { name: g.name }, geometry: { type: "Polygon", coordinates: [ring] } };
+    })
+  };
+}
+
+const GL_COLOR = { pending: "#f38ba0", processing: "#ecc54f", closed: "#9fbf6a", clear: "#cfcbc4" };
+
+function bldgGeoJSON(f) {
+  const shown = new Set(visibleBuildings(f).map(b => b.id));
+  return {
+    type: "FeatureCollection",
+    features: db.buildings.filter(b => shown.has(b.id)).map(b => {
+      const list = buildingEvents(b.id, f);
+      const dim = !list.length && f.status !== "all";
+      const tone = list.length ? toneOf(list) : "clear";
+      const ring = rectLL(b.bx, b.by, 40, 30).map(([lat, lng]) => [lng, lat]);
+      ring.push(ring[0]);
+      return {
+        type: "Feature",
+        properties: {
+          id: b.id, height: b.floors * 3, dim: dim ? 1 : 0,
+          color: GL_COLOR[tone], edge: EDGE[tone], sel: ui.buildingId === b.id ? 1 : 0
+        },
+        geometry: { type: "Polygon", coordinates: [ring] }
+      };
+    })
+  };
+}
+
+function ensureGL() {
+  if (mFailed) return false;
+  if (mInit) return true;
+  mInit = true;
+  try {
+    ensureGLInner();
+    return true;
+  } catch (e) {
+    mFailed = true;
+    return false;
+  }
+}
+
+function ensureGLInner() {
+  const c = toLL(232, 150);
+  mMap = new maplibregl.Map({
+    container: "mapGL",
+    style: {
+      version: 8,
+      sources: {
+        osm: { type: "raster", tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"], tileSize: 256, maxzoom: 19, attribution: "&copy; OpenStreetMap" }
+      },
+      layers: [
+        { id: "bg", type: "background", paint: { "background-color": "#e6e1d8" } },
+        { id: "osm", type: "raster", source: "osm" }
+      ]
+    },
+    center: [c[1], c[0]],
+    zoom: 17.2, pitch: 55, bearing: -18,
+    attributionControl: { compact: true }
+  });
+  mMap.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "bottom-right");
+  mMap.on("load", () => {
+    mMap.addSource("grids", { type: "geojson", data: gridGeoJSON() });
+    mMap.addLayer({ id: "grid-fill", type: "fill", source: "grids", paint: { "fill-color": "#0f5e56", "fill-opacity": 0.05 } });
+    mMap.addLayer({ id: "grid-line", type: "line", source: "grids", paint: { "line-color": "#0f5e56", "line-width": 1, "line-dasharray": [2, 2] } });
+    mMap.addSource("bldgs", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+    mMap.addLayer({
+      id: "bldg", type: "fill-extrusion", source: "bldgs",
+      filter: ["==", ["get", "dim"], 0],
+      paint: { "fill-extrusion-color": ["get", "color"], "fill-extrusion-height": ["get", "height"], "fill-extrusion-base": 0, "fill-extrusion-opacity": 0.92 }
+    });
+    mMap.addLayer({
+      id: "bldg-dim", type: "fill-extrusion", source: "bldgs",
+      filter: ["==", ["get", "dim"], 1],
+      paint: { "fill-extrusion-color": ["get", "color"], "fill-extrusion-height": ["get", "height"], "fill-extrusion-base": 0, "fill-extrusion-opacity": 0.35 }
+    });
+    mMap.addLayer({
+      id: "bldg-edge", type: "line", source: "bldgs",
+      paint: {
+        "line-color": ["case", ["==", ["get", "sel"], 1], "#0f5e56", ["get", "edge"]],
+        "line-width": ["case", ["==", ["get", "sel"], 1], 3, 1.5]
+      }
+    });
+    ["bldg", "bldg-dim"].forEach(layer => {
+      mMap.on("click", layer, e => selectBuilding(e.features[0].properties.id));
+      mMap.on("mouseenter", layer, () => { mMap.getCanvas().style.cursor = "pointer"; });
+      mMap.on("mouseleave", layer, () => { mMap.getCanvas().style.cursor = ""; });
+    });
+    GRIDS.forEach(g => {
+      const c2 = toLL((g.x0 + g.x1) / 2, g.y0 + 8);
+      const el = document.createElement("div");
+      el.innerHTML = `<span class="label-inner" style="border-color:#0f5e56;color:#0f5e56">${g.name}</span>`;
+      new maplibregl.Marker({ element: el.firstChild, anchor: "center" }).setLngLat([c2[1], c2[0]]).addTo(mMap);
+    });
+    mReady = true;
+    renderMap(filters());
+  });
+}
+
+function render3d(f) {
+  if (!ensureGL()) {
+    viewMode = "iso";
+    renderMap(f);
+    return;
+  }
+  if (!mReady) return;
+  mMap.resize();
+  mMap.getSource("bldgs").setData(bldgGeoJSON(f));
+  mMarkers.forEach(m => m.remove());
+  mMarkers = [];
+  const shown = new Set(visibleBuildings(f).map(b => b.id));
+  db.buildings.forEach(b => {
+    if (!shown.has(b.id)) return;
+    const list = buildingEvents(b.id, f);
+    const dim = !list.length && f.status !== "all";
+    const tone = list.length ? toneOf(list) : "clear";
+    const badge = unclosed(db.events.filter(ev => ev.buildingId === b.id && matchEvent(ev, { ...f, status: "open" }))).length;
+    const c = centerLL(b.bx, b.by, 40, 30);
+    const el = document.createElement("div");
+    el.innerHTML = `<span class="label-inner" style="${dim ? "opacity:.45" : ""}"><i class="tone-dot" style="background:${EDGE[tone]}"></i>${b.name} · ${b.floors}层${badge ? " · " + badge + "件未关闭" : ""}</span>`;
+    mMarkers.push(new maplibregl.Marker({ element: el.firstChild, anchor: "center" }).setLngLat([c[1], c[0]]).addTo(mMap));
+  });
+  const pinned = db.events.filter(ev => shown.has(ev.buildingId) && matchEvent(ev, f));
+  const byBuilding = {};
+  pinned.forEach(ev => { (byBuilding[ev.buildingId] = byBuilding[ev.buildingId] || []).push(ev); });
+  Object.entries(byBuilding).forEach(([bid, evs]) => {
+    const b = building(bid);
+    evs.forEach((ev, i) => {
+      const angle = (i - (evs.length - 1) / 2) * 0.6;
+      const pt = offsetLL(centerLL(b.bx, b.by, 40, 30), 12 * Math.cos(angle), 10 * Math.sin(angle) + 12);
+      const h = household(ev.householdId);
+      const el = document.createElement("div");
+      el.innerHTML = `<span class="pin ${ev.status}${ev.level === "紧急" ? " urgent" : ""}">${pinChar(ev.type)}</span>`;
+      el.title = `${ev.type} · ${statusLabel(ev.status)} · ${h ? h.room : "公共"}　${ev.text}`;
+      el.addEventListener("click", e => { e.stopPropagation(); selectEvent(ev.id); });
+      mMarkers.push(new maplibregl.Marker({ element: el, anchor: "center" }).setLngLat([pt[1], pt[0]]).addTo(mMap));
+    });
+  });
+}
+
+function selectEvent(id) {
+  const ev = db.events.find(e => e.id === id);
+  if (!ev) return;
+  ui.buildingId = ev.buildingId;
+  ui.householdId = null;
+  ui.eventId = ev.id;
+  ui.error = "";
+  render();
+}
+
+const ISO = { ox: 250, oy: 132, s: 92, d: 0.5, h: 12 };
+const PLOTS = [
+  { grid: "g1", name: "第一网格 · 管家 周岚", x: 0, y: 0, w: 3.2, d: 2.65 },
+  { grid: "g2", name: "第二网格 · 管家 陈澍", x: 3.9, y: 0, w: 3.2, d: 2.65 }
+];
+
+function iso(x, y, z) {
+  return [ISO.ox + (x - y) * ISO.s, ISO.oy + (x + y) * ISO.s * ISO.d - z * ISO.h];
+}
+function poly(points) {
+  return points.map(p => p.map(n => Math.round(n)).join(",")).join(" ");
+}
+function plotPath(plot) {
+  const { x, y, w, d } = plot;
+  return poly([iso(x, y, 0), iso(x + w, y, 0), iso(x + w, y + d, 0), iso(x, y + d, 0)]);
+}
+
+function renderSvgMap(f) {
+  const shown = new Set(visibleBuildings(f).map(b => b.id));
+  const plots = PLOTS.map(plot => {
+    const label = iso(plot.x + 0.12, plot.y + 0.18, 0);
+    return `
+      <polygon points="${plotPath(plot)}" fill="${plot.grid === "g1" ? "#e7f0e4" : "#e4eee8"}" stroke="#b7c7b4" />
+      <text x="${Math.round(label[0])}" y="${Math.round(label[1])}" font-size="13" fill="#0f5e56">${plot.name}</text>`;
+  }).join("");
+  const ordered = db.buildings.slice().sort((a, b) => (a.ix + a.iy) - (b.ix + b.iy));
+  const buildings = ordered.map(b => {
+    const list = shown.has(b.id) ? buildingEvents(b.id, f) : [];
+    const inGrid = shown.has(b.id);
+    const tone = inGrid && list.length ? toneOf(list) : "clear";
+    const dim = !inGrid || (inGrid && !list.length && f.status !== "all");
+    const badge = unclosed(inGrid ? db.events.filter(ev => ev.buildingId === b.id && matchEvent(ev, { ...f, status: "open" })) : []).length;
+    return block(b, tone, dim, badge, ui.buildingId === b.id, list);
+  }).join("");
+  document.getElementById("mapSvg").innerHTML = `
+    <rect width="960" height="620" fill="#dfe8df" />
+    ${plots}
+    ${buildings}
+    <text x="28" y="604" font-size="12" fill="#57534e">楼有多高按层数画。颜色仍是这栋楼当前最严重的未关闭事件，点楼办结。</text>`;
+  document.querySelectorAll(".bldg").forEach(g => {
+    g.onclick = () => selectBuilding(g.dataset.id);
+  });
+  document.querySelectorAll(".evpin").forEach(pin => {
+    pin.onclick = e => { e.stopPropagation(); selectEvent(pin.dataset.ev); };
+  });
+}
+
+const PIN_FILL = { pending: "#9f1239", processing: "#d97706", closed: "#3f6212" };
+
+function block(b, tone, dim, badge, selected, evs) {
+  const bw = 0.92, bd = 0.68, floors = b.floors;
+  const p = (x, y, z) => iso(b.ix + x, b.iy + y, z);
+  const left = poly([p(0, bd, 0), p(bw, bd, 0), p(bw, bd, floors), p(0, bd, floors)]);
+  const right = poly([p(bw, 0, 0), p(bw, bd, 0), p(bw, bd, floors), p(bw, 0, floors)]);
+  const top = poly([p(0, 0, floors), p(bw, 0, floors), p(bw, bd, floors), p(0, bd, floors)]);
+  const [roof, wallL, wallR] = FACE[tone];
+  const edge = selected ? "#0f5e56" : EDGE[tone];
+  const weight = selected ? 2.6 : 1;
+  const nameAt = p(bw / 2, bd + 0.08, 0);
+  const metaAt = p(bw / 2, bd + 0.34, 0);
+  const windows = [];
+  for (let floor = 0; floor < floors; floor += 1) {
+    for (let col = 0; col < 3; col += 1) {
+      const x0 = 0.16 + col * 0.24, x1 = x0 + 0.12;
+      const z0 = floor + 0.28, z1 = floor + 0.72;
+      windows.push(`<polygon points="${poly([p(x0, bd, z0), p(x1, bd, z0), p(x1, bd, z1), p(x0, bd, z1)])}" fill="rgba(255,252,247,.72)" />`);
+    }
+  }
+  const pins = (evs || []).slice(0, 6).map((ev, i) => {
+    const px = 0.16 + (i % 3) * 0.3;
+    const pz = floors * 0.55 + Math.floor(i / 3) * 0.9;
+    const c = p(px, bd + 0.001, pz);
+    return `<circle class="evpin" data-ev="${ev.id}" cx="${Math.round(c[0])}" cy="${Math.round(c[1])}" r="7" fill="${PIN_FILL[ev.status]}" stroke="#fff" stroke-width="1.5"><title>${esc(ev.type)}</title></circle>`;
+  }).join("");
+  return `
+    <g class="bldg" data-id="${b.id}" opacity="${dim ? 0.38 : 1}">
+      <polygon points="${left}" fill="${wallL}" stroke="${edge}" stroke-width="${weight}" stroke-linejoin="round" />
+      <polygon points="${right}" fill="${wallR}" stroke="${edge}" stroke-width="${weight}" stroke-linejoin="round" />
+      ${windows.join("")}
+      <polygon points="${top}" fill="${roof}" stroke="${edge}" stroke-width="${weight}" stroke-linejoin="round" />
+      ${pins}
+      <text x="${Math.round(nameAt[0])}" y="${Math.round(nameAt[1])}" text-anchor="middle" font-size="15" font-weight="650" fill="#1c1917">${b.name} · ${floors}层</text>
+      <text x="${Math.round(metaAt[0])}" y="${Math.round(metaAt[1])}" text-anchor="middle" font-size="12" fill="#57534e">${badge ? badge + " 件未关闭" : "无未关闭"}</text>
+    </g>`;
+}
+
+function selectBuilding(id) {
+  ui.buildingId = id;
+  ui.householdId = null;
+  ui.eventId = null;
+  ui.error = "";
+  render();
+}
+
+function renderSide(f) {
+  const el = document.getElementById("side");
+  const b = building(ui.buildingId);
+  if (!b) {
+    el.innerHTML = `<div class="empty">在左侧点一栋楼。<br>楼有多高按层数画，颜色是这栋楼未关闭事件里最紧急的一档。点开后在这里看住户、签收和办结。</div>`;
+    return;
+  }
+  const people = db.households.filter(h => h.buildingId === b.id);
+  const all = buildingEvents(b.id, f);
+  const focused = ui.householdId ? all.filter(ev => ev.householdId === ui.householdId) : all;
+  const person = household(ui.householdId);
+  const eventsHtml = focused.length ? focused
+    .slice()
+    .sort((a, c) => rank(a) - rank(c) || new Date(c.createdAt) - new Date(a.createdAt))
+    .map(ev => eventCard(ev)).join("") : `<div class="empty">这一层没有符合筛选的事。</div>`;
+
+  el.innerHTML = `
+    <div class="kicker">${esc(b.gridName)}</div>
+    <h2>${esc(b.name)}</h2>
+    <dl class="meta">
+      <dt>地址</dt><dd>${esc(b.address)}</dd>
+      <dt>管家</dt><dd>${esc(b.keeper)} ${esc(b.phone)}</dd>
+      <dt>住户</dt><dd>${people.length} 户在册</dd>
+      <dt>范围</dt><dd>${person ? esc(person.room) + " " + esc(person.name) : "整栋，含公共区域"}</dd>
+    </dl>
+    <div class="sec">
+      <h3>住户</h3>
+      <div class="people">
+        <button class="person ${ui.householdId ? "" : "on"}" data-h="" type="button">整栋</button>
+        ${people.map(h => `<button class="person ${ui.householdId === h.id ? "on" : ""}" data-h="${h.id}" type="button">${esc(h.room)} ${esc(h.name)}<small>${esc(h.tag)}</small></button>`).join("")}
+      </div>
+    </div>
+    <div class="sec">
+      <h3>${person ? "这户的事" : "这栋的事"}</h3>
+      ${eventsHtml}
+    </div>
+    <div class="sec">
+      <h3>登记一事</h3>
+      <div class="form-row">
+        <select id="new-type">
+          ${["楼道堆物", "漏水", "噪音", "电梯故障", "消防通道占用"].map(t => `<option>${t}</option>`).join("")}
+        </select>
+        <select id="new-who">
+          <option value="">楼栋公共</option>
+          ${people.map(h => `<option value="${h.id}" ${ui.householdId === h.id ? "selected" : ""}>${esc(h.room)} ${esc(h.name)}</option>`).join("")}
+        </select>
+      </div>
+      <textarea class="note" id="new-text" placeholder="发生了什么，写一句就能上报"></textarea>
+      <div class="act"><button class="solid" id="add-event" type="button">报到这栋楼上</button></div>
+      <p class="hint">${esc(ui.error)}</p>
+    </div>
+    <p class="foot">办结写在这栋楼的事件上，左侧立面颜色马上变。数据只存在这台浏览器里。</p>`;
+
+  el.querySelectorAll(".person").forEach(btn => {
+    btn.onclick = () => {
+      ui.householdId = btn.dataset.h || null;
+      ui.eventId = null;
+      ui.error = "";
+      render();
+    };
+  });
+  el.querySelectorAll(".event").forEach(card => {
+    card.onclick = ev => {
+      if (ev.target.closest("button") || ev.target.closest("textarea")) return;
+      ui.eventId = card.dataset.id;
+      ui.error = "";
+      render();
+    };
+  });
+  const add = document.getElementById("add-event");
+  if (add) add.onclick = addEvent;
+  bindActions();
+}
+
+function rank(ev) { return { pending: 0, processing: 1, closed: 2 }[ev.status]; }
+
+function eventCard(ev) {
+  const h = household(ev.householdId);
+  const logs = db.feedbacks.filter(f => f.eventId === ev.id);
+  const open = ui.eventId === ev.id;
+  const who = h ? `${h.room} ${h.name} · ${h.tag}` : "楼栋公共区域";
+  return `
+    <article class="event ${open ? "on" : ""}" data-id="${ev.id}">
+      <div class="event-top">
+        <strong>${esc(ev.type)}</strong>
+        <span class="tag ${ev.status}">${statusLabel(ev.status)}${ev.level === "紧急" ? " · 紧急" : ""}</span>
+      </div>
+      <div class="who">${esc(who)} · ${esc(ev.source)} · ${fmt(ev.createdAt)}${isOverdue(ev) ? '<span class="overdue">超时</span>' : ""}</div>
+      <p class="desc">${esc(ev.text)}</p>
+      ${logs.length ? `<ul class="timeline">${logs.map(f => `<li><b>${esc(f.actor)} ${esc(f.action)}</b> ${fmt(f.at)}　${esc(f.note)}</li>`).join("")}</ul>` : ""}
+      ${open && ev.status !== "closed" ? `
+        <textarea class="note" id="act-note" placeholder="处理意见，办结必填"></textarea>
+        <div class="act">
+          ${ev.status === "pending" ? '<button class="solid" data-act="accept" type="button">签收</button>' : ""}
+          ${ev.status === "processing" ? '<button class="ghost" data-act="return" type="button">退回</button>' : ""}
+          <button class="solid" data-act="close" type="button">办结</button>
+        </div>` : ""}
+    </article>`;
+}
+
+function bindActions() {
+  document.querySelectorAll("[data-act]").forEach(btn => {
+    btn.onclick = () => act(btn.dataset.act);
+  });
+}
+
+function act(kind) {
+  const ev = db.events.find(e => e.id === ui.eventId);
+  if (!ev) return;
+  const note = (document.getElementById("act-note")?.value || "").trim();
+  const b = building(ev.buildingId);
+  if (kind === "close" && !note) {
+    ui.error = "办结要写一句意见，方便以后对这栋楼回看。";
+    render();
+    return;
+  }
+  if (kind === "accept") ev.status = "processing";
+  if (kind === "return") ev.status = "pending";
+  if (kind === "close") ev.status = "closed";
+  const action = { accept: "签收", return: "退回", close: "办结" }[kind];
+  db.feedbacks.push({
+    id: "f" + Date.now(),
+    eventId: ev.id,
+    actor: b.keeper,
+    action,
+    note: note || (kind === "accept" ? "已签收，开始处理。" : "退回待处理。"),
+    at: new Date().toISOString()
+  });
+  ui.error = "";
+  save();
+  render();
+}
+
+function addEvent() {
+  const text = document.getElementById("new-text").value.trim();
+  if (!text) {
+    ui.error = "先写清楚发生了什么。";
+    render();
+    return;
+  }
+  const type = document.getElementById("new-type").value;
+  const householdId = document.getElementById("new-who").value || null;
+  const id = "e" + Date.now();
+  db.events.push({
+    id,
+    buildingId: ui.buildingId,
+    householdId,
+    type,
+    level: type === "电梯故障" || type === "消防通道占用" ? "紧急" : "一般",
+    status: "pending",
+    text,
+    source: "现场登记",
+    createdAt: new Date().toISOString()
+  });
+  ui.eventId = id;
+  ui.householdId = householdId;
+  ui.error = "";
+  document.getElementById("f-status").value = "open";
+  save();
+  render();
+}
+
+function render() {
+  const f = filters();
+  if (ui.buildingId && f.grid !== "all" && building(ui.buildingId).grid !== f.grid) {
+    ui.buildingId = null;
+  }
+  renderStats(f);
+  renderMap(f);
+  renderSide(f);
+}
+
+document.getElementById("f-grid").onchange = () => { ui.error = ""; render(); };
+document.getElementById("f-type").onchange = () => { ui.error = ""; render(); };
+document.getElementById("f-status").onchange = () => { ui.error = ""; render(); };
+document.getElementById("f-overdue").onchange = () => { ui.error = ""; render(); };
+document.getElementById("view-toggle").onclick = () => {
+  viewMode = NEXT_MODE[viewMode] || "map";
+  try { localStorage.setItem("building-grid-view", viewMode); } catch (e) {}
+  ui.error = "";
+  render();
+};
+document.getElementById("reset").onclick = () => {
+  db = structuredClone(SEED);
+  ui = { buildingId: null, householdId: null, eventId: null, error: "" };
+  save();
+  fillTypes();
+  render();
+};
+
+window.addEventListener("DOMContentLoaded", () => {
+  fillTypes();
+  render();
+});
+</script>
+</body>
+</html>
